@@ -8,8 +8,8 @@ final class IVReceiver: ObservableObject {
 
     @Published private(set) var status = "画面収録：停止中"
 
-    /// 個体値を受け取ったときに呼ばれる（メインスレッド）
-    var onIV: ((AppraisalIV) -> Void)?
+    /// 読み取り結果を受け取ったときに呼ばれる（メインスレッド）
+    var onReading: ((Reading) -> Void)?
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "pogoiv.receiver")
@@ -59,10 +59,16 @@ final class IVReceiver: ObservableObject {
         case "STOP":
             status = "画面収録：停止中"
         default:
-            let parts = text.split(separator: ",")
-            guard parts.count == 4, parts[0] == "IV",
+            // 形式: IV<TAB>攻撃<TAB>防御<TAB>HP個体値<TAB>CP<TAB>最大HP<TAB>吹き出しの文字
+            let parts = text.components(separatedBy: "\t")
+            guard parts.count >= 4, parts[0] == "IV",
                   let a = Int(parts[1]), let d = Int(parts[2]), let s = Int(parts[3]) else { return }
-            onIV?(AppraisalIV(attack: a, defense: d, stamina: s))
+            onReading?(Reading(
+                iv: AppraisalIV(attack: a, defense: d, stamina: s),
+                cp: parts.count > 4 ? Int(parts[4]) : nil,
+                hp: parts.count > 5 ? Int(parts[5]) : nil,
+                text: parts.count > 6 ? parts[6] : ""
+            ))
         }
     }
 }

@@ -7,6 +7,7 @@ import PhotosUI
 struct ContentView: View {
     @StateObject private var pip = PiPOverlayController()
     @StateObject private var receiver = IVReceiver()
+    @StateObject private var engine = PvPEngine()
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var pickedItem: PhotosPickerItem?
@@ -19,7 +20,7 @@ struct ContentView: View {
         VStack(spacing: 16) {
             // PiPの元になるレイヤー。画面に表示されていないとPiPを開始できない
             PiPLayerHost(displayLayer: pip.displayLayer)
-                .frame(height: 120)
+                .frame(height: 170)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
             HStack(spacing: 12) {
@@ -30,9 +31,10 @@ struct ContentView: View {
                 .disabled(!pip.isPossible && !pip.isActive)
 
                 Button("テスト表示") {
-                    showInPiP(AppraisalIV(attack: .random(in: 0...15),
-                                          defense: .random(in: 0...15),
-                                          stamina: .random(in: 0...15)))
+                    show(Reading(iv: AppraisalIV(attack: .random(in: 0...15),
+                                                 defense: .random(in: 0...15),
+                                                 stamina: .random(in: 0...15)),
+                                 cp: nil, hp: nil, text: "このマリルリは"))
                 }
                 .buttonStyle(.bordered)
             }
@@ -53,7 +55,13 @@ struct ContentView: View {
             }
             .padding(.horizontal)
 
-            Text(resultText).font(.title3.monospacedDigit())
+            Text(resultText)
+                .font(.body.monospacedDigit())
+                .multilineTextAlignment(.center)
+            if engine.dex == nil {
+                Text("ポケモンデータを読み込めませんでした")
+                    .font(.caption).foregroundStyle(.red)
+            }
 
             Divider()
 
@@ -68,7 +76,7 @@ struct ContentView: View {
         }
         .padding()
         .onAppear {
-            receiver.onIV = { iv in showInPiP(iv) }
+            receiver.onReading = { reading in show(reading) }
             receiver.start()
         }
         .onChange(of: scenePhase) { phase in
@@ -88,19 +96,21 @@ struct ContentView: View {
         }
         do {
             let iv = try analyzer.analyze(image)
-            showInPiP(iv)
+            let text = ScreenTextReader.read(cgImage: image)
+            show(Reading(iv: iv, cp: text?.cp, hp: text?.hp, text: text?.bubble ?? ""))
+            debugText = "OCR  CP: \(text?.cp.map(String.init) ?? "?")  HP: \(text?.hp.map(String.init) ?? "?")\n"
+                + "吹き出し: \(text?.bubble ?? "")\n\n" + describe(analyzer.lastDebug)
         } catch {
             resultText = "\(error)"
             pip.show(title: "個体値", lines: ["読み取り失敗"])
+            debugText = describe(analyzer.lastDebug)
         }
-        debugText = describe(analyzer.lastDebug)
     }
 
-    private func showInPiP(_ iv: AppraisalIV) {
-        let line1 = "\(iv.attack) / \(iv.defense) / \(iv.stamina)"
-        let line2 = String(format: "%.1f%%", iv.percent)
-        resultText = "攻撃 \(iv.attack) / 防御 \(iv.defense) / HP \(iv.stamina)（\(line2)）"
-        pip.show(title: "個体値", lines: [line1, line2])
+    private func show(_ reading: Reading) {
+        let summary = PvPSummaryBuilder.build(reading, dex: engine.dex, ranker: engine.ranker)
+        resultText = ([summary.title] + summary.lines).joined(separator: "\n")
+        pip.show(title: summary.title, lines: summary.lines)
     }
 
     private func describe(_ d: AppraisalBarAnalyzer.DebugInfo?) -> String {
@@ -115,4 +125,10 @@ struct ContentView: View {
         }
         return s
     }
+}
+
+/// ポケモンデータと順位計算（起動時に1回だけ読み込む）
+final class PvPEngine: ObservableObject {
+    let dex = PokeDex.load()
+    let ranker = PvPRanker()
 }

@@ -18,7 +18,7 @@ final class PiPOverlayController: NSObject, ObservableObject {
     private var possibleObservation: NSKeyValueObservation?
 
     /// 小窓の解像度。縦横比がそのまま小窓の形になる
-    private let renderSize = CGSize(width: 600, height: 240)
+    private let renderSize = CGSize(width: 600, height: 340)
 
     private var lastTitle = "個体値"
     private var lastLines: [String] = ["待機中…"]
@@ -124,24 +124,24 @@ final class PiPOverlayController: NSObject, ObservableObject {
         UIColor(white: 0.08, alpha: 1).setFill()
         context.fill(CGRect(origin: .zero, size: renderSize))
 
-        // タイトル
-        let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 40, weight: .bold),
-            .foregroundColor: UIColor.systemOrange
-        ]
-        NSAttributedString(string: title, attributes: titleAttrs)
-            .draw(at: CGPoint(x: 24, y: 16))
+        // 横幅に収まらない行は文字を小さくする
+        let maxWidth = renderSize.width - 40
+        func draw(_ text: String, size: CGFloat, weight: UIFont.Weight, color: UIColor, y: CGFloat) {
+            var fontSize = size
+            var attrs: [NSAttributedString.Key: Any] = [:]
+            repeat {
+                attrs = [.font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight),
+                         .foregroundColor: color]
+                fontSize -= 2
+            } while (text as NSString).size(withAttributes: attrs).width > maxWidth && fontSize > 16
+            NSAttributedString(string: text, attributes: attrs).draw(at: CGPoint(x: 20, y: y))
+        }
 
-        // 本文
-        let bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 44, weight: .semibold),
-            .foregroundColor: UIColor.white
-        ]
-        var y: CGFloat = 76
-        for line in lines.prefix(3) {
-            NSAttributedString(string: line, attributes: bodyAttrs)
-                .draw(at: CGPoint(x: 24, y: y))
-            y += 54
+        draw(title, size: 38, weight: .bold, color: .systemOrange, y: 12)
+        var y: CGFloat = 70
+        for line in lines.prefix(4) {
+            draw(line, size: 36, weight: .semibold, color: .white, y: y)
+            y += 66
         }
         return pixelBuffer
     }
