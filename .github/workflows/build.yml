@@ -11,6 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build Pokemon data
+        run: python3 build_pokedata.py Sources/pokedata.json
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
