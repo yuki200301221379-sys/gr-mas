@@ -1,4 +1,5 @@
 # XcodeGen の設定ファイル。GitHub Actions 上でこれから Xcode プロジェクトを自動生成する
+# ※ com.yourname を変えた場合は、下の2か所（本体と拡張）を同じように変えること
 name: PoGoIV
 options:
   bundleIdPrefix: com.yourname
@@ -9,18 +10,42 @@ targets:
     type: application
     platform: iOS
     sources: [Sources]
+    dependencies:
+      - target: PoGoIVBroadcast   # 画面収録の拡張をアプリに同梱
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: 個体値PiP
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]   # 「Audio, AirPlay, and Picture in Picture」に相当
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.yourname.pogoiv   # 他と被らない名前に変えてOK
+        PRODUCT_BUNDLE_IDENTIFIER: com.yourname.pogoiv
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
     scheme: {}
+
+  PoGoIVBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Broadcast
+      - Sources/AppraisalBarAnalyzer.swift   # 解析処理は本体と共有
+    info:
+      path: Broadcast/Info.plist
+      properties:
+        CFBundleDisplayName: 個体値PiP
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yourname.pogoiv.broadcast   # 本体のID + .broadcast
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
