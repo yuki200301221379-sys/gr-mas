@@ -98,8 +98,13 @@ struct ContentView: View {
             let iv = try analyzer.analyze(image)
             let text = ScreenTextReader.read(cgImage: image)
             show(Reading(iv: iv, cp: text?.cp, hp: text?.hp, text: text?.bubble ?? ""))
-            debugText = "OCR  CP: \(text?.cp.map(String.init) ?? "?")  HP: \(text?.hp.map(String.init) ?? "?")\n"
-                + "吹き出し: \(text?.bubble ?? "")\n\n" + describe(analyzer.lastDebug)
+            let cpText: String = text?.cp.map { String($0) } ?? "?"
+            let hpText: String = text?.hp.map { String($0) } ?? "?"
+            let bubbleText: String = text?.bubble ?? ""
+            var debug = "OCR  CP: " + cpText + "  HP: " + hpText + "\n"
+            debug += "吹き出し: " + bubbleText + "\n\n"
+            debug += describe(analyzer.lastDebug)
+            debugText = debug
         } catch {
             resultText = "\(error)"
             pip.show(title: "個体値", lines: ["読み取り失敗"])
