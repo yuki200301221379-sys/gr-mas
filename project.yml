@@ -1,0 +1,26 @@
+# XcodeGen の設定ファイル。GitHub Actions 上でこれから Xcode プロジェクトを自動生成する
+name: PoGoIV
+options:
+  bundleIdPrefix: com.yourname
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  PoGoIV:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: 個体値PiP
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]   # 「Audio, AirPlay, and Picture in Picture」に相当
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yourname.pogoiv   # 他と被らない名前に変えてOK
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+    scheme: {}
