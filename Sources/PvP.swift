@@ -146,12 +146,16 @@ final class PvPRanker {
         max(10, Int(Double(p.hp + s) * cpm))
     }
 
-    /// CP（とHP）から考えられる現在のレベル
-    static func possibleLevels(_ p: PokemonEntry, iv: AppraisalIV, cp: Int, hp: Int?) -> [Double] {
-        cpmTable.filter { lv in
-            Self.cp(p, iv.attack, iv.defense, iv.stamina, cpm: lv.cpm) == cp
-                && (hp == nil || Self.hp(p, iv.stamina, cpm: lv.cpm) == hp)
-        }.map(\.level)
+    /// CP・HPから考えられる現在のレベル（分かっている方だけで絞り込む）
+    static func possibleLevels(_ p: PokemonEntry, iv: AppraisalIV, cp: Int?, hp: Int?) -> [Double] {
+        guard cp != nil || hp != nil else { return [] }
+        var result: [Double] = []
+        for lv in cpmTable {
+            if let cp, Self.cp(p, iv.attack, iv.defense, iv.stamina, cpm: lv.cpm) != cp { continue }
+            if let hp, Self.hp(p, iv.stamina, cpm: lv.cpm) != hp { continue }
+            result.append(lv.level)
+        }
+        return result
     }
 
     private var cache: [String: [LeagueRank?]] = [:]
@@ -201,6 +205,7 @@ struct Reading {
     var cp: Int?
     var hp: Int?
     var text: String
+    var pending = false   // 文字の読み取り待ち
 }
 
 struct PvPSummary {
@@ -211,22 +216,27 @@ struct PvPSummary {
 enum PvPSummaryBuilder {
     static let leagues: [(label: String, cap: Int)] = [("SL", 1500), ("HL", 2500)]
 
-    static func build(_ r: Reading, dex: PokeDex?, ranker: PvPRanker) -> PvPSummary {
+    /// maxLevel: 50（通常）か 51（相棒ブースト）
+    static func build(_ r: Reading, dex: PokeDex?, ranker: PvPRanker, maxLevel: Double = 50) -> PvPSummary {
         let ivText = "\(r.iv.attack)/\(r.iv.defense)/\(r.iv.stamina)"
+            + (maxLevel > 50 ? " L51" : "")
 
         let unknown = PvPSummary(title: "個体値 \(ivText)",
                                  lines: ["種類を読み取れず"])
+        if r.pending { return PvPSummary(title: "個体値 \(ivText)", lines: ["種類を読み取り中…"]) }
         guard let dex else { return unknown }
         let forms = dex.findSpecies(in: r.text)
         guard !forms.isEmpty else { return unknown }
 
-        // フォルム違い（アローラなど）はCP・HPが合うものを選ぶ
+        // フォルム違い（アローラなど）はCP・HPが合うものを選ぶ。
+        // 小窓でCPが隠れていてもHPだけで絞り込む。レベルは候補の中で一番低いものを使う
         let current: PokemonEntry
         var currentLevel: Double?
-        if let cp = r.cp,
-           let match = forms.first(where: { !PvPRanker.possibleLevels($0, iv: r.iv, cp: cp, hp: r.hp).isEmpty }) {
+        if let match = forms.first(where: {
+            !PvPRanker.possibleLevels($0, iv: r.iv, cp: r.cp, hp: r.hp).isEmpty
+        }) {
             current = match
-            currentLevel = PvPRanker.possibleLevels(match, iv: r.iv, cp: cp, hp: r.hp).first
+            currentLevel = PvPRanker.possibleLevels(match, iv: r.iv, cp: r.cp, hp: r.hp).min()
         } else {
             current = forms.first(where: { $0.form.isEmpty }) ?? forms[0]
         }
@@ -234,14 +244,20 @@ enum PvPSummaryBuilder {
         // 進化先：分岐する場合はSLの順位が一番良い最終進化を選ぶ
         let finals = dex.finalEvolutions(of: current)
         let best = finals.max { a, b in
-            (ranker.rank(a, iv: r.iv, cap: 1500)?.percent ?? 0)
-                < (ranker.rank(b, iv: r.iv, cap: 1500)?.percent ?? 0)
+            (ranker.rank(a, iv: r.iv, cap: 1500, maxLevel: maxLevel)?.percent ?? 0)
+                < (ranker.rank(b, iv: r.iv, cap: 1500, maxLevel: maxLevel)?.percent ?? 0)
         } ?? current
 
-        // 表示する種類：今の種類が中間進化ならそれも含め、たねポケモンは除く
+        // 表示する種類：
+        //  ・進化しない → そのポケモン
+        //  ・1進化で最終（例：グレッグル→ドクロッグ）→ 進化前と最終の両方
+        //  ・2進化（例：メリープ→モココ→デンリュウ）→ たねは除いて中間と最終
+        //  ・中間進化を鑑定した場合 → 中間と最終
         let path = dex.evolutionPath(from: current, to: best)
         var targets = Array(path.dropFirst())
-        if targets.isEmpty || dex.hasParent(current) { targets.insert(current, at: 0) }
+        if targets.isEmpty || path.count == 2 || dex.hasParent(current) {
+            targets.insert(current, at: 0)
+        }
 
         var lines: [String] = []
         for target in targets {
@@ -251,7 +267,7 @@ enum PvPSummaryBuilder {
                    let cpm = PvPRanker.cpmTable.first(where: { $0.level == lv })?.cpm,
                    PvPRanker.cp(target, r.iv.attack, r.iv.defense, r.iv.stamina, cpm: cpm) > league.cap {
                     lines.append("\(head) CP超過")
-                } else if let rank = ranker.rank(target, iv: r.iv, cap: league.cap) {
+                } else if let rank = ranker.rank(target, iv: r.iv, cap: league.cap, maxLevel: maxLevel) {
                     lines.append(String(format: "%@ %d位 攻%.2f", head, rank.rank, rank.attack))
                 } else {
                     lines.append("\(head) 対象外")
