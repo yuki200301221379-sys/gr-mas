@@ -1,10 +1,9 @@
 import ReplayKit
 import Network
 
-/// 画面収録の拡張（Broadcast Upload Extension）。
-/// 収録中の画面を0.4秒ごとに解析し、鑑定バーが読めたら本体アプリへ送る。
-/// 本体とはApp Groupを使わず、端末内の通信（127.0.0.1のUDP）でやり取りする。
-/// ※ 拡張はメモリ上限が約50MBなので、重い処理は入れないこと
+/// 画面収録の拡張。0.4秒ごとに画面を解析し、読めたら本体アプリへ送る。
+/// 個体値が確定したら、そのフレームでOCR（CP・HP・吹き出しの文字）も行う。
+/// 吹き出しの文字は少しずつ表示されることがあるので、1.5秒後にもう一度OCRする
 final class SampleHandler: RPBroadcastSampleHandler {
 
     private let analyzer = AppraisalBarAnalyzer()
@@ -14,10 +13,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let interval: CFAbsoluteTime = 0.4
     private var lastAnalyzed: CFAbsoluteTime = 0
 
-    // 鑑定バーは開いた直後にアニメーションするので、同じ結果が2回続いたら確定とする
     private var candidate: AppraisalIV?
     private var candidateCount = 0
-    private var lastSent: AppraisalIV?
+    private var missCount = 0
+
+    private var sentIV: AppraisalIV?
+    private var sentMessage = ""
+    private var reOCRAt: CFAbsoluteTime?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let conn = NWConnection(host: "127.0.0.1", port: 50505, using: .udp)
@@ -47,19 +49,46 @@ final class SampleHandler: RPBroadcastSampleHandler {
             guard let iv = try? analyzer.analyze(pixelBuffer: pixelBuffer) else {
                 candidate = nil
                 candidateCount = 0
+                missCount += 1
+                if missCount >= 3 {      // 鑑定画面を閉じた → 次に開いたら送り直す
+                    sentIV = nil
+                    reOCRAt = nil
+                }
                 return
             }
+            missCount = 0
+
             if iv == candidate {
                 candidateCount += 1
             } else {
                 candidate = iv
                 candidateCount = 1
             }
-            if candidateCount >= 2 && iv != lastSent {
-                lastSent = iv
-                send("IV,\(iv.attack),\(iv.defense),\(iv.stamina)")
+            guard candidateCount >= 2 else { return }
+
+            if iv != sentIV {
+                sentIV = iv
+                reOCRAt = now + 1.5
+                sendReading(iv, pixelBuffer)
+            } else if let t = reOCRAt, now >= t {
+                reOCRAt = nil
+                sendReading(iv, pixelBuffer)
             }
         }
+    }
+
+    private func sendReading(_ iv: AppraisalIV, _ pixelBuffer: CVPixelBuffer) {
+        let text = ScreenTextReader.read(pixelBuffer: pixelBuffer)
+        let fields = [
+            "IV", "\(iv.attack)", "\(iv.defense)", "\(iv.stamina)",
+            text?.cp.map(String.init) ?? "",
+            text?.hp.map(String.init) ?? "",
+            (text?.bubble ?? "").replacingOccurrences(of: "\t", with: "")
+        ]
+        let message = fields.joined(separator: "\t")
+        guard message != sentMessage else { return }
+        sentMessage = message
+        send(message)
     }
 
     private func send(_ text: String) {
