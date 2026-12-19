@@ -15,11 +15,11 @@ struct AppraisalIV: Equatable {
 /// ポケモンGOの個体値鑑定画面から、攻撃・防御・HPの3本のバーを探して数値化する。
 ///
 /// 方針：
-/// 1. 画像を縮小し、各ピクセルを「塗り（オレンジ〜赤）」「空き（薄いグレー）」「その他」に分類
-/// 2. 画面下部で「塗り＋空き」が横に長く続く行を探し、まとまりをバー候補にする
+/// 1. 画像を縮小し、各ピクセルを「塗り（オレンジ〜赤）」「空き（薄いグレー）」「白」「その他」に分類
+/// 2. 画面下部で「塗り＋空き」が横に長く続く行を探し、上下が白いまとまりだけをバー候補にする
 /// 3. 左右の位置がそろった3本を選び、バーの長さに対する塗りの割合 × 15 を個体値とする
 ///
-/// ※ 色のしきい値は推定値です。実際のスクショで `lastDebug` を見ながら Config を調整してください。
+/// ※ 色は実機スクショ（iPhone, 2026年12月）で計測。15（満タン）の赤系の色も確認済み。
 final class AppraisalBarAnalyzer {
 
     struct Config {
@@ -38,16 +38,23 @@ final class AppraisalBarAnalyzer {
         /// 3本の左右位置のズレの許容量（画面幅に対する割合）
         var alignTolerance = 0.04
 
-        // 塗り部分：オレンジ〜赤（15のときは赤系になる）
+        // 塗り部分：オレンジ（232,169,93）、15のときは赤系（210,131,134）
         var fillHueMax = 50.0        // 0°〜この値、または fillHueWrapMin〜360° を塗りとみなす
         var fillHueWrapMin = 335.0
-        var fillMinSaturation = 0.35
+        var fillMinSaturation = 0.28
         var fillMinValue = 0.55
 
-        // 空き部分：彩度の低い薄いグレー（背景の白より少し暗い）
-        var trackMaxSaturation = 0.10
-        var trackMinValue = 0.70
-        var trackMaxValue = 0.95
+        /// 塗り部分の代表色（実機スクショで計測：232,169,93）
+        var fillRGB: (Int, Int, Int) = (232, 169, 93)
+
+        // 空き部分：薄いグレー（実機スクショで計測：226,226,227）
+        var trackRGB: (Int, Int, Int) = (226, 226, 227)
+        var trackTolerance = 10
+
+        /// 鑑定パネルの白とみなす下限（R,G,Bすべてがこの値以上）
+        var whiteMin = 245
+        /// バーの上下に白い行があるか（その行のうち白の割合）。背景の赤色を誤検出しないため
+        var whiteBorderFraction = 0.8
     }
 
     struct Band {
@@ -104,6 +111,7 @@ final class AppraisalBarAnalyzer {
         let (pixels, w, h) = try rgba(from: image, targetWidth: config.processingWidth)
         let classes = classify(pixels: pixels, width: w, height: h)
         let bands = findBands(classes: classes, width: w, height: h)
+            .filter { hasWhiteBorder($0, classes: classes, width: w, height: h) }
 
         guard let chosen = chooseThreeBars(bands, width: w) else {
             lastDebug = DebugInfo(imageWidth: w, imageHeight: h,
@@ -111,7 +119,7 @@ final class AppraisalBarAnalyzer {
             throw AnalyzeError.barsNotFound(foundBands: bands.count)
         }
 
-        let ratios = chosen.map { fillRatio(of: $0, classes: classes, width: w) }
+        let ratios = chosen.map { fillRatio(of: $0, classes: classes, pixels: pixels, width: w) }
         lastDebug = DebugInfo(imageWidth: w, imageHeight: h,
                               allBands: bands, chosenBands: chosen, ratios: ratios)
 
@@ -142,7 +150,7 @@ final class AppraisalBarAnalyzer {
 
     // MARK: - 分類
 
-    private enum PixelClass: UInt8 { case other = 0, fill = 1, track = 2 }
+    private enum PixelClass: UInt8 { case other = 0, fill = 1, track = 2, white = 3 }
 
     private func classify(pixels: [UInt8], width w: Int, height h: Int) -> [UInt8] {
         var out = [UInt8](repeating: 0, count: w * h)
@@ -150,13 +158,22 @@ final class AppraisalBarAnalyzer {
         for y in startY..<h {
             for x in 0..<w {
                 let i = (y * w + x) * 4
+                let r = Int(pixels[i]), g = Int(pixels[i + 1]), b = Int(pixels[i + 2])
+                if min(r, g, b) >= config.whiteMin {
+                    out[y * w + x] = PixelClass.white.rawValue
+                    continue
+                }
+                let t = config.trackRGB
+                if abs(r - t.0) <= config.trackTolerance
+                    && abs(g - t.1) <= config.trackTolerance
+                    && abs(b - t.2) <= config.trackTolerance {
+                    out[y * w + x] = PixelClass.track.rawValue
+                    continue
+                }
                 let (hue, s, v) = Self.hsv(pixels[i], pixels[i + 1], pixels[i + 2])
                 let isFillHue = hue <= config.fillHueMax || hue >= config.fillHueWrapMin
                 if isFillHue && s >= config.fillMinSaturation && v >= config.fillMinValue {
                     out[y * w + x] = PixelClass.fill.rawValue
-                } else if s <= config.trackMaxSaturation
-                            && v >= config.trackMinValue && v <= config.trackMaxValue {
-                    out[y * w + x] = PixelClass.track.rawValue
                 }
             }
         }
@@ -211,7 +228,8 @@ final class AppraisalBarAnalyzer {
         var bestStart = -1, bestEnd = -2
         var curStart = -1, lastHit = -1
         let base = y * w
-        for x in 0..<w where classes[base + x] != 0 {
+        for x in 0..<w where classes[base + x] == PixelClass.fill.rawValue
+                            || classes[base + x] == PixelClass.track.rawValue {
             if curStart < 0 || x - lastHit - 1 > maxGap {
                 curStart = x
             }
@@ -248,22 +266,43 @@ final class AppraisalBarAnalyzer {
         return best?.bars
     }
 
+    // MARK: - 白枠チェック
+
+    /// バーは白い鑑定パネルの上にあるので、上下数行が白いはず
+    private func hasWhiteBorder(_ band: Band, classes: [UInt8], width w: Int, height h: Int) -> Bool {
+        func whiteFraction(_ y: Int) -> Double {
+            guard y >= 0 && y < h else { return 0 }
+            var n = 0
+            for x in band.start...band.end where classes[y * w + x] == PixelClass.white.rawValue { n += 1 }
+            return Double(n) / Double(band.width)
+        }
+        return whiteFraction(band.top - 2) >= config.whiteBorderFraction
+            && whiteFraction(band.bottom + 2) >= config.whiteBorderFraction
+    }
+
     // MARK: - 塗りの割合
 
-    private func fillRatio(of band: Band, classes: [UInt8], width w: Int) -> Double {
-        // 上下の丸みを避けて中央付近の行だけを見る
-        let rows = band.bottom - band.top + 1
-        let from = band.top + rows / 4
-        let to = max(from, band.bottom - rows / 4)
-
+    /// 塗りピクセル数 ÷（塗り＋空き）。区切りの白い隙間は数えない。
+    /// 境目のぼやけた色は、塗り色と空き色のどちらに近いかで振り分ける
+    private func fillRatio(of band: Band, classes: [UInt8], pixels: [UInt8], width w: Int) -> Double {
+        let f = config.fillRGB, t = config.trackRGB
+        let center = (band.top + band.bottom) / 2
         var ratios: [Double] = []
-        for y in from...to {
-            var rightmostFill = -1
-            for x in band.start...band.end where classes[y * w + x] == PixelClass.fill.rawValue {
-                rightmostFill = x
+        for y in max(band.top, center - 1)...min(band.bottom, center + 1) {
+            var fill = 0, track = 0
+            for x in band.start...band.end {
+                let c = classes[y * w + x]
+                if c == PixelClass.white.rawValue { continue }
+                if c == PixelClass.fill.rawValue { fill += 1; continue }
+                if c == PixelClass.track.rawValue { track += 1; continue }
+                let i = (y * w + x) * 4
+                let r = Int(pixels[i]), g = Int(pixels[i + 1]), b = Int(pixels[i + 2])
+                if min(r, g, b) >= 235 { continue } // ほぼ白（隙間の縁）
+                let df = (r - f.0) * (r - f.0) + (g - f.1) * (g - f.1) + (b - f.2) * (b - f.2)
+                let dt = (r - t.0) * (r - t.0) + (g - t.1) * (g - t.1) + (b - t.2) * (b - t.2)
+                if df < dt { fill += 1 } else { track += 1 }
             }
-            let filled = rightmostFill >= band.start ? rightmostFill - band.start + 1 : 0
-            ratios.append(Double(filled) / Double(band.width))
+            ratios.append(fill + track > 0 ? Double(fill) / Double(fill + track) : 0)
         }
         ratios.sort()
         return ratios[ratios.count / 2] // 中央値
