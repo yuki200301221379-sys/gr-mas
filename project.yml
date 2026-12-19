@@ -16,8 +16,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: 個体値PiP
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]   # 「Audio, AirPlay, and Picture in Picture」に相当
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -34,12 +34,13 @@ targets:
     sources:
       - Broadcast
       - Sources/AppraisalBarAnalyzer.swift   # 解析処理は本体と共有
+      - Sources/ScreenTextReader.swift       # 文字の読み取り（OCR）も共有
     info:
       path: Broadcast/Info.plist
       properties:
         CFBundleDisplayName: 個体値PiP
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "3"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
