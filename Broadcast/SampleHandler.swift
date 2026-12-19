@@ -78,14 +78,22 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func sendReading(_ iv: AppraisalIV, _ pixelBuffer: CVPixelBuffer) {
-        let text = ScreenTextReader.read(pixelBuffer: pixelBuffer)
-        let fields = [
-            "IV", "\(iv.attack)", "\(iv.defense)", "\(iv.stamina)",
-            text?.cp.map(String.init) ?? "",
-            text?.hp.map(String.init) ?? "",
-            (text?.bubble ?? "").replacingOccurrences(of: "\t", with: "")
-        ]
-        let message = fields.joined(separator: "\t")
+        let text: ScreenText? = ScreenTextReader.read(pixelBuffer: pixelBuffer)
+
+        var cpString = ""
+        if let cp = text?.cp { cpString = String(cp) }
+        var hpString = ""
+        if let hp = text?.hp { hpString = String(hp) }
+        let bubble: String = (text?.bubble ?? "").replacingOccurrences(of: "\t", with: "")
+
+        var fields: [String] = ["IV"]
+        fields.append(String(iv.attack))
+        fields.append(String(iv.defense))
+        fields.append(String(iv.stamina))
+        fields.append(cpString)
+        fields.append(hpString)
+        fields.append(bubble)
+        let message: String = fields.joined(separator: "\t")
         guard message != sentMessage else { return }
         sentMessage = message
         send(message)
