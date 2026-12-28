@@ -128,13 +128,13 @@ final class PiPOverlayController: NSObject, ObservableObject {
         let maxWidth = renderSize.width - 40
         func draw(_ text: String, size: CGFloat, weight: UIFont.Weight, color: UIColor, y: CGFloat) {
             var fontSize = size
-            var attrs: [NSAttributedString.Key: Any] = [:]
+            var attributed = NSMutableAttributedString(string: text)
             repeat {
-                attrs = [.font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight),
-                         .foregroundColor: color]
+                attributed = Self.styled(text, font: UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight),
+                                         color: color)
                 fontSize -= 2
-            } while (text as NSString).size(withAttributes: attrs).width > maxWidth && fontSize > 16
-            NSAttributedString(string: text, attributes: attrs).draw(at: CGPoint(x: 20, y: y))
+            } while attributed.size().width > maxWidth && fontSize > 16
+            attributed.draw(at: CGPoint(x: 20, y: y))
         }
 
         draw(title, size: 38, weight: .bold, color: .systemOrange, y: 12)
@@ -144,6 +144,26 @@ final class PiPOverlayController: NSObject, ObservableObject {
             y += 66
         }
         return pixelBuffer
+    }
+
+    /// 順位に応じて行全体の色を変える：1ケタ（9位まで）は金色、2ケタ（99位まで）はピンク
+    static let goldColor = UIColor(red: 1.0, green: 0.82, blue: 0.2, alpha: 1)
+    static let pinkColor = UIColor(red: 1.0, green: 0.45, blue: 0.75, alpha: 1)
+
+    static func styled(_ text: String, font: UIFont, color: UIColor) -> NSMutableAttributedString {
+        var lineColor = color
+        if let regex = try? NSRegularExpression(pattern: "([0-9]+)位") {
+            let ns = text as NSString
+            if let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+               let rank = Int(ns.substring(with: match.range(at: 1))) {
+                if rank < 10 {
+                    lineColor = goldColor
+                } else if rank < 100 {
+                    lineColor = pinkColor
+                }
+            }
+        }
+        return NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: lineColor])
     }
 
     private func makeSampleBuffer(from pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {

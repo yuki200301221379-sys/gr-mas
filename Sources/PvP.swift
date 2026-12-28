@@ -48,16 +48,30 @@ final class PokeDex {
     /// 吹き出しの文字（「このドドゲザンは〜」）からポケモンを探す。フォルム違いは複数返す
     func findSpecies(in text: String) -> [PokemonEntry] {
         let t = Self.normalize(text)
+        var found: [PokemonEntry] = []
         if let r = t.range(of: "コノ") {
             let after = t[r.upperBound...]
             if let name = namesLongestFirst.first(where: { after.hasPrefix($0) }) {
-                return byName[name] ?? []
+                found = byName[name] ?? []
             }
         }
-        if let name = namesLongestFirst.first(where: { $0.count >= 2 && t.contains($0) }) {
-            return byName[name] ?? []
+        if found.isEmpty,
+           let name = namesLongestFirst.first(where: { $0.count >= 2 && t.contains($0) }) {
+            found = byName[name] ?? []
         }
-        return []
+        return Self.filterByGender(found, rawText: text)
+    }
+
+    /// ニドラン♂／♀は記号を外して同じ名前として探し、文字に♂か♀が読めていれば絞り込む。
+    /// 読めなければ候補を両方残し、あとでCP・HPが合う方を選ぶ
+    private static func filterByGender(_ entries: [PokemonEntry], rawText: String) -> [PokemonEntry] {
+        guard entries.contains(where: { $0.name.contains("♂") || $0.name.contains("♀") }) else {
+            return entries
+        }
+        let symbol: String? = rawText.contains("♀") ? "♀" : (rawText.contains("♂") ? "♂" : nil)
+        guard let symbol else { return entries }
+        let filtered = entries.filter { $0.name.contains(symbol) }
+        return filtered.isEmpty ? entries : filtered
     }
 
     /// 進化前がいるか（＝中間進化 or 最終進化）
@@ -92,10 +106,13 @@ final class PokeDex {
         let kata = s.applyingTransform(.hiraganaToKatakana, reverse: false) ?? s
         let map: [Character: Character] = [
             "口": "ロ", "工": "エ", "力": "カ", "夕": "タ", "卜": "ト", "二": "ニ",
-            "一": "ー", "－": "ー", "―": "ー", "‐": "ー", "-": "ー", "~": "ー"
+            "一": "ー", "－": "ー", "―": "ー", "‐": "ー", "-": "ー", "~": "ー",
+            "２": "2", "Ｚ": "Z", "ｚ": "Z", "z": "Z"
         ]
+        // ♂♀やコロンはOCRで読み間違えやすいので名前の比較から外す
+        let removed: Set<Character> = ["♂", "♀", "：", ":", "・", "."]
         return String(kata.compactMap { ch -> Character? in
-            if ch.isWhitespace { return nil }
+            if ch.isWhitespace || removed.contains(ch) { return nil }
             return map[ch] ?? ch
         })
     }
